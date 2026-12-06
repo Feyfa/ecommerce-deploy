@@ -216,11 +216,19 @@ php artisan schedule:work
 ```
 
 It depends only on healthy PostgreSQL, mounts the shared backend log volume,
-uses `restart: unless-stopped`, and receives a graceful stop period. It runs the
-outbox publisher every minute with overlap protection and prunes published
-outbox history daily at 02:00 WIB. Laravel derives this schedule from the
-application timezone `Asia/Jakarta`, independently of the host or container
-operating-system timezone.
+uses `restart: unless-stopped`, and receives a graceful stop period. Every
+minute, with overlap protection, it runs the outbox publisher and the Xendit
+checks: `withdrawal:check` and `transaction:check-payment` (safety nets for the
+Disbursement and FVA paid webhooks, TOK-90) and `transaction:expire`, which asks
+Xendit before expiring an unpaid invoice. It prunes published outbox history
+daily at 02:00 WIB. Laravel derives this schedule from the application timezone
+`Asia/Jakarta`, independently of the host or container operating-system
+timezone.
+
+The Xendit checks need outbound HTTPS to `api.xendit.co`. The webhooks need the
+reverse proxy to accept `POST /api/webhook/*` from the internet without user
+authentication; the backend verifies the `x-callback-token` header instead. See
+[Deployment](deployment.md#environment-files) for the token rollout.
 
 Docker is the process monitor for both scheduler and worker. Do not install
 Supervisor inside the containers and do not add a VM crontab for Laravel
