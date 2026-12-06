@@ -15,9 +15,11 @@ rebuildable buyer catalog projection protected by a required master key. The
 `docker compose logs backend-worker`.
 
 The `backend-scheduler` container uses the same image and runs
-`php artisan schedule:work`. It publishes transactional outbox messages every
-minute and prunes published history daily. Docker monitors both long-running
-processes, so the VM does not run Supervisor or a manual application crontab.
+`php artisan schedule:work`. Every minute it publishes transactional outbox
+messages (`outbox:publish`) and runs the Xendit checks `withdrawal:check`,
+`transaction:expire`, and `transaction:check-payment`; daily it prunes
+published outbox history. Docker monitors both long-running processes, so the
+VM does not run Supervisor or a manual application crontab.
 
 ## Repository Layout
 
@@ -306,6 +308,46 @@ Restrict browser keys to `https://staging.tokshop.click` and
 The backend key is loaded at runtime and should use server/IP restrictions when
 available. Do not reuse the local-development browser key or expose the backend
 key through a `VITE_` variable.
+
+Xendit uses one Test Mode business per environment, and each business has its
+own API key and webhook Verification Token (TOK-90):
+
+```env
+# backend.env - private runtime values
+XENDIT_KEY=<environment-business-secret-key>
+XENDIT_WEBHOOK_TOKEN=<environment-business-verification-token>
+XENDIT_CONNECT_TIMEOUT_SECONDS=5
+XENDIT_REQUEST_TIMEOUT_SECONDS=20
+```
+
+The two timeouts apply to every Xendit request and must be greater than zero.
+When they are missing, the backend uses the same defaults (5 and 20 seconds).
+
+| Environment | Xendit business | Webhook base URL |
+| --- | --- | --- |
+| Staging | JIDAN CAPITAL STAGING | `https://staging-api.tokshop.click` |
+| Production | JIDAN CAPITAL | `https://api.tokshop.click` |
+
+Rollout for each environment:
+
+1. Copy the Verification Token from the business dashboard (Settings, Webhooks)
+   into `XENDIT_WEBHOOK_TOKEN` in
+   `/opt/ecommerce/deploy/env/<environment>/backend.env` on the VM. The file is
+   not in Git.
+2. Deploy, so the backend containers start with the new variable, then run the
+   Migrate workflow.
+3. In the same business dashboard, open the legacy webhook view (the newer
+   view does not list these events) and set the "FVA paid" webhook URL to
+   `<base>/api/webhook/virtual-accounts/paid` and the "Disbursement" URL to
+   `<base>/api/webhook/disbursement/sent`. "Test and save" should answer 200
+   with outcome `not_found`, because the test event matches no record.
+
+An empty token makes the backend reject every webhook with 401, so a missing
+step never opens the endpoint. Until the webhooks work, `transaction:check-payment`,
+`transaction:expire`, and `withdrawal:check` still confirm payments and
+withdrawals on their own schedule. Never put a token from another business in an
+environment: webhooks would then be rejected, or accepted from the wrong
+business.
 
 ## Private VM Administration With Tailscale
 
